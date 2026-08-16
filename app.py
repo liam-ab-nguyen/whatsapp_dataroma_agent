@@ -1,59 +1,43 @@
 """
-WhatsApp -> Dataroma -> Claude -> WhatsApp agent.
+Zalo OA -> Dataroma -> Claude -> Zalo OA agent.
 
 Flow:
-  1. User sends a WhatsApp message with a company name to your Twilio WhatsApp number.
-  2. Twilio POSTs the message to this Flask server (via the /whatsapp webhook).
-  3. We immediately reply "Đang phân tích..." so the user knows it's working
-     (because scraping + Claude can take 5-15 seconds, longer than Twilio's webhook timeout
-     comfort zone), then do the real work in a background thread and send the final
-     report as a separate outbound WhatsApp message via the Twilio REST API.
-  4. Pipeline: resolve company name -> ticker (Yahoo Finance) -> scrape Dataroma ->
-     Claude generates Vietnamese report -> send back over WhatsApp.
+  1. User sends a Zalo message with a stock ticker (e.g. AAPL, NVDA) to your
+     Zalo Official Account (OA).
+  2. Zalo POSTs a webhook event to this Flask server (via the /zalo webhook)
+     whenever the user sends a text message.
+  3. We verify the webhook signature, immediately reply "Đang phân tích..."
+     via the Zalo send-message API so the user knows it's working (because
+     scraping + Claude can take 5-15 seconds), then do the real work in a
+     background thread and send the final report as a separate outbound
+     Zalo message.
+  4. Pipeline: parse ticker -> scrape Dataroma -> Claude generates
+     Vietnamese report -> send back over Zalo.
 
 Run:
     python app.py
-Then expose it with ngrok and point your Twilio WhatsApp Sandbox webhook at
-    https://<your-ngrok-domain>/whatsapp
+Then expose it with ngrok and point your Zalo OA webhook URL at
+    https://<your-ngrok-domain>/zalo
+
+Note: Zalo OA only allows free-form "customer service" messages within the
+window opened by the user's own message (similar to WhatsApp's 24h session
+rule) - see README for details and limitations.
 """
 
 import os
 import threading
 import traceback
 
-from flask import Flask, request
-from twilio.twiml.messaging_response import MessagingResponse
-from twilio.rest import Client
+from flask import Flask, request, abort
 from dotenv import load_dotenv
 
 from scraper import get_dataroma_data, DataromaError
 from analyzer import generate_report
+import zalo
 
 load_dotenv()
 
 app = Flask(__name__)
-
-TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-TWILIO_WHATSAPP_FROM = os.environ.get("TWILIO_WHATSAPP_FROM")  # e.g. "whatsapp:+14155238886"
-
-twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) if TWILIO_ACCOUNT_SID else None
-
-
-def send_whatsapp_message(to_number: str, body: str):
-    """Send a WhatsApp message via Twilio's REST API (used for the async final reply)."""
-    if not twilio_client:
-        print("[WARN] Twilio client not configured, cannot send message. Body was:\n", body)
-        return
-    # WhatsApp messages have a length limit; split into chunks of ~1500 chars if needed.
-    max_len = 1500
-    chunks = [body[i:i + max_len] for i in range(0, len(body), max_len)] or [body]
-    for chunk in chunks:
-        twilio_client.messages.create(
-            from_=TWILIO_WHATSAPP_FROM,
-            to=to_number,
-            body=chunk,
-        )
 
 
 def extract_ticker(raw_text: str) -> str:
@@ -62,13 +46,13 @@ def extract_ticker(raw_text: str) -> str:
     return ticker
 
 
-def process_request(user_message: str, from_number: str):
+def process_request(user_message: str, user_id: str):
     """Runs the full pipeline in a background thread and sends the result back."""
     ticker = extract_ticker(user_message)
 
     if not ticker or not ticker.replace(".", "").isalpha() or len(ticker) > 6:
-        send_whatsapp_message(
-            from_number,
+        zalo.send_text_message(
+            user_id,
             f"\"{user_message}\" không giống mã cổ phiếu hợp lệ. "
             "Gửi mã ticker thôi nhé, ví dụ: AAPL, NVDA, MSFT."
         )
@@ -78,48 +62,62 @@ def process_request(user_message: str, from_number: str):
         try:
             data = get_dataroma_data(ticker)
         except DataromaError as e:
-            send_whatsapp_message(
-                from_number,
+            zalo.send_text_message(
+                user_id,
                 f"Không lấy được dữ liệu cho mã {ticker} từ Dataroma:\n{e}\n\n"
                 "Có thể mã này không được superinvestor nào nắm giữ, hoặc bạn gõ sai mã."
             )
             return
 
         report = generate_report(data)
-        send_whatsapp_message(from_number, report)
+        zalo.send_text_message(user_id, report)
 
     except Exception as e:
         traceback.print_exc()
-        send_whatsapp_message(
-            from_number,
-            f"Xin lỗi, đã có lỗi xảy ra khi xử lý yêu cầu: {e}"
-        )
+        try:
+            zalo.send_text_message(
+                user_id,
+                f"Xin lỗi, đã có lỗi xảy ra khi xử lý yêu cầu: {e}"
+            )
+        except Exception:
+            traceback.print_exc()
 
 
-@app.route("/whatsapp", methods=["POST"])
-def whatsapp_webhook():
-    incoming_msg = request.form.get("Body", "").strip()
-    from_number = request.form.get("From", "")  # format: "whatsapp:+84..."
+@app.route("/zalo", methods=["POST"])
+def zalo_webhook():
+    raw_body = request.get_data()
+    event = request.get_json(silent=True) or {}
+    timestamp = str(event.get("timestamp", ""))
+    signature = request.headers.get("X-ZEvent-Signature", "")
 
-    resp = MessagingResponse()
+    if not zalo.verify_webhook_signature(raw_body, timestamp, signature):
+        abort(403)
 
-    if not incoming_msg:
-        resp.message("Hãy gửi mã cổ phiếu bạn muốn phân tích (vd: AAPL, NVDA, TSLA).")
-        return str(resp)
+    if event.get("event_name") != "user_send_text":
+        return "OK"
 
-    # Immediate acknowledgement (fast, so Twilio/WhatsApp doesn't time out)
-    resp.message(f"🔎 Đang phân tích mã \"{incoming_msg.upper()}\" trên Dataroma, chờ mình chút nhé...")
+    user_id = event.get("sender", {}).get("id", "")
+    incoming_msg = event.get("message", {}).get("text", "").strip()
+
+    if not user_id or not incoming_msg:
+        return "OK"
+
+    # Immediate acknowledgement (fast, so the user knows it's working)
+    zalo.send_text_message(
+        user_id,
+        f"🔎 Đang phân tích mã \"{incoming_msg.upper()}\" trên Dataroma, chờ mình chút nhé..."
+    )
 
     # Do the slow work (network calls + LLM) in the background, reply async
-    thread = threading.Thread(target=process_request, args=(incoming_msg, from_number))
+    thread = threading.Thread(target=process_request, args=(incoming_msg, user_id))
     thread.start()
 
-    return str(resp)
+    return "OK"
 
 
 @app.route("/", methods=["GET"])
 def health_check():
-    return "WhatsApp Dataroma Agent is running."
+    return "Zalo Dataroma Agent is running."
 
 
 if __name__ == "__main__":

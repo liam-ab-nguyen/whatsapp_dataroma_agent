@@ -1,8 +1,8 @@
 """
 Sends the scraped Dataroma data to Claude (Anthropic API) and gets back
 a Vietnamese-language investment research summary, formatted to be
-readable as a WhatsApp text message (no heavy markdown tables, since
-WhatsApp doesn't render those well).
+readable as a Zalo text message (no heavy markdown tables, since
+Zalo doesn't render those well).
 """
 
 import os
@@ -15,7 +15,7 @@ SYSTEM_PROMPT = """Bạn là một trợ lý phân tích đầu tư. Bạn sẽ 
 lấy từ Dataroma.com về việc các "superinvestor" (nhà đầu tư nổi tiếng, quỹ đầu tư giá trị)
 đang nắm giữ một cổ phiếu như thế nào.
 
-Nhiệm vụ của bạn: viết một báo cáo NGẮN GỌN bằng tiếng Việt, để gửi qua WhatsApp
+Nhiệm vụ của bạn: viết một báo cáo NGẮN GỌN bằng tiếng Việt, để gửi qua Zalo
 (không dùng markdown phức tạp, không dùng bảng, dùng emoji vừa phải để dễ đọc trên điện thoại).
 
 Báo cáo cần có các phần:

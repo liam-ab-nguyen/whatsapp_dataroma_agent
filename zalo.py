@@ -49,7 +49,11 @@ def _load_tokens() -> dict:
     return {
         "access_token": os.environ.get("ZALO_OA_ACCESS_TOKEN"),
         "refresh_token": os.environ.get("ZALO_OA_REFRESH_TOKEN"),
-        "expires_at": 0,  # force a refresh before the first send
+        # Unknown expiry for a manually-obtained token (e.g. via API
+        # Explorer, which gives no refresh token) - trust it until a send
+        # actually fails, rather than force a refresh we may not be able
+        # to do yet.
+        "expires_at": None,
     }
 
 
@@ -94,7 +98,10 @@ def _refresh_access_token() -> str:
 
 def _get_access_token() -> str:
     tokens = _load_tokens()
-    if not tokens.get("access_token") or time.time() >= tokens.get("expires_at", 0):
+    expires_at = tokens.get("expires_at")
+    if not tokens.get("access_token"):
+        return _refresh_access_token()
+    if expires_at is not None and time.time() >= expires_at:
         return _refresh_access_token()
     return tokens["access_token"]
 

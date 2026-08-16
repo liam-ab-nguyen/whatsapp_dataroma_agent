@@ -90,10 +90,13 @@ def process_request(user_message: str, from_number: str):
 
     except Exception as e:
         traceback.print_exc()
-        send_whatsapp_message(
-            from_number,
-            f"Xin lỗi, đã có lỗi xảy ra khi xử lý yêu cầu: {e}"
-        )
+        try:
+            send_whatsapp_message(
+                from_number,
+                f"Xin lỗi, đã có lỗi xảy ra khi xử lý yêu cầu: {e}"
+            )
+        except Exception:
+            traceback.print_exc()
 
 
 @app.route("/whatsapp", methods=["POST"])

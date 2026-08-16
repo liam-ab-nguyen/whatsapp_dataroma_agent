@@ -60,6 +60,13 @@ def generate_report(dataroma_data: dict) -> str:
 
 
 if __name__ == "__main__":
+    import sys
     from scraper import get_dataroma_data
+
+    # Windows consoles default to a codepage (e.g. cp1252) that can't encode
+    # the Vietnamese text/emoji in the report; force UTF-8 for stdout.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
     data = get_dataroma_data("AAPL")
     print(generate_report(data))

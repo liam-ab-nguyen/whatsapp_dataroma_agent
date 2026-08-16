@@ -2,14 +2,15 @@
 WhatsApp -> Dataroma -> Claude -> WhatsApp agent.
 
 Flow:
-  1. User sends a WhatsApp message with a company name to your Twilio WhatsApp number.
+  1. User sends a WhatsApp message with a stock ticker (e.g. AAPL, NVDA) to your
+     Twilio WhatsApp number.
   2. Twilio POSTs the message to this Flask server (via the /whatsapp webhook).
   3. We immediately reply "Đang phân tích..." so the user knows it's working
      (because scraping + Claude can take 5-15 seconds, longer than Twilio's webhook timeout
      comfort zone), then do the real work in a background thread and send the final
      report as a separate outbound WhatsApp message via the Twilio REST API.
-  4. Pipeline: resolve company name -> ticker (Yahoo Finance) -> scrape Dataroma ->
-     Claude generates Vietnamese report -> send back over WhatsApp.
+  4. Pipeline: parse ticker -> scrape Dataroma -> Claude generates Vietnamese
+     report -> send back over WhatsApp.
 
 Run:
     python app.py

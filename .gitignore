@@ -5,3 +5,4 @@ __pycache__/
 key.txt
 ath token.txt
 .idea/
+.zalo_tokens.json

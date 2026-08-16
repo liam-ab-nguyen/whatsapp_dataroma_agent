@@ -3,5 +3,4 @@ python-dotenv
 requests
 pandas
 lxml
-twilio
 anthropic
